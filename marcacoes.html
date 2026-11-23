@@ -42,6 +42,9 @@
   .header-sub { font-size: 11px; color: rgba(255,255,255,.6); letter-spacing: .06em; text-transform: uppercase; }
   .btn-nova { background: var(--dourado); color: #fff; border: none; border-radius: var(--radius); padding: 9px 18px; font-family: 'DM Sans', sans-serif; font-size: 13px; font-weight: 500; cursor: pointer; transition: opacity .2s; white-space: nowrap; flex-shrink: 0; }
   .btn-nova:hover { opacity: .85; }
+  .btn-pai { padding: 7px 14px; border: 1px solid rgba(255,255,255,.5); border-radius: var(--radius); background: transparent; color: #fff; font-family: 'DM Sans', sans-serif; font-size: 12px; cursor: pointer; transition: all .15s; white-space: nowrap; }
+  .btn-pai.ligado { background: var(--dourado); border-color: var(--dourado); font-weight: 500; }
+  .btn-pai:disabled { opacity: .6; cursor: wait; }
 
   /* TABS */
   .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--borda); background: #fff; padding: 0 24px; }
@@ -246,6 +249,7 @@
       <div class="header-sub">Marcações</div>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
+      <button class="btn-pai" id="btn-pai" onclick="alternarPai()" title="Ligado: encomenda 1 broa nos dias sem outra encomenda de pão">🍞 Pai na Quinta: Não</button>
       <button class="btn-nav" onclick="exportarExcel()" style="font-size:12px;padding:7px 14px">⬇ Excel</button>
       <button class="btn-nova" onclick="abrirModal()">+ Nova marcação</button>
     </div>
@@ -611,7 +615,47 @@
     }
   }
 
+  // ── Interruptor "Pai na Quinta" (tabela interruptor_pai, linha id=1) ──
+  let paiAtivo = false;
+  function desenharBotaoPai() {
+    const b = document.getElementById('btn-pai');
+    if (!b) return;
+    b.textContent = '🍞 Pai na Quinta: ' + (paiAtivo ? 'Sim' : 'Não');
+    b.classList.toggle('ligado', paiAtivo);
+  }
+  async function carregarPai() {
+    try {
+      const r = await sbFetch('interruptor_pai?id=eq.1&select=ativo');
+      paiAtivo = !!(r && r[0] && r[0].ativo);
+      desenharBotaoPai();
+    } catch(e) {
+      const b = document.getElementById('btn-pai');
+      if (b) b.textContent = '🍞 Pai na Quinta: ?';
+    }
+  }
+  async function alternarPai() {
+    const b = document.getElementById('btn-pai');
+    const novo = !paiAtivo;
+    b.disabled = true;
+    try {
+      const r = await sbFetch('interruptor_pai?id=eq.1', {
+        method: 'PATCH',
+        headers: { 'Prefer': 'return=representation' },
+        body: JSON.stringify({ ativo: novo })
+      });
+      if (!r || !r.length) throw new Error('sem permissão');
+      paiAtivo = !!r[0].ativo;
+      desenharBotaoPai();
+      mostrarToast(paiAtivo ? 'Pai na Quinta: ligado (1 broa nos dias sem encomenda)' : 'Pai na Quinta: desligado');
+    } catch(e) {
+      mostrarToast('Erro ao alterar o interruptor', true);
+    } finally {
+      b.disabled = false;
+    }
+  }
+
   async function carregarMarcacoes() {
+    carregarPai();
     mostrarLoading(true);
     try {
       marcacoes = await sbFetch('marcacoes?order=data.asc&select=*');
