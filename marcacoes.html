@@ -42,9 +42,6 @@
   .header-sub { font-size: 11px; color: rgba(255,255,255,.6); letter-spacing: .06em; text-transform: uppercase; }
   .btn-nova { background: var(--dourado); color: #fff; border: none; border-radius: var(--radius); padding: 9px 18px; font-family: 'DM Sans', sans-serif; font-size: 13px; font-weight: 500; cursor: pointer; transition: opacity .2s; white-space: nowrap; flex-shrink: 0; }
   .btn-nova:hover { opacity: .85; }
-  .btn-pai { padding: 7px 14px; border: 1px solid rgba(255,255,255,.5); border-radius: var(--radius); background: transparent; color: #fff; font-family: 'DM Sans', sans-serif; font-size: 12px; cursor: pointer; transition: all .15s; white-space: nowrap; }
-  .btn-pai.ligado { background: var(--dourado); border-color: var(--dourado); font-weight: 500; }
-  .btn-pai:disabled { opacity: .6; cursor: wait; }
 
   /* TABS */
   .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--borda); background: #fff; padding: 0 24px; }
@@ -141,6 +138,7 @@
   .btn-editar:hover { border-color: var(--verde); color: var(--verde); }
   .btn-apagar { font-size: 12px; padding: 5px 12px; border-radius: var(--radius); cursor: pointer; font-family: 'DM Sans', sans-serif; font-weight: 500; border: 1px solid transparent; background: transparent; color: #ccc; transition: all .15s; }
   .btn-apagar:hover { color: var(--erro); }
+  body.modo-ver .btn-nova, body.modo-ver .btn-editar, body.modo-ver .btn-apagar { display: none !important; }
   .lista-vazia { text-align: center; padding: 60px 20px; color: var(--texto-muted); font-size: 15px; }
 
   /* MODAL */
@@ -235,9 +233,9 @@
   <div class="login-box">
     <div class="login-logo">Quinta de Marrocos</div>
     <div class="login-sub">Gestão de Marcações</div>
-    <input type="password" id="login-pass" placeholder="Password" onkeydown="if(event.key==='Enter')fazLogin()">
+    <input type="password" id="login-pass" placeholder="Código" onkeydown="if(event.key==='Enter')fazLogin()">
     <button onclick="fazLogin()">Entrar</button>
-    <div class="login-erro" id="login-erro">Password incorreta</div>
+    <div class="login-erro" id="login-erro">Código incorreto</div>
   </div>
 </div>
 
@@ -249,8 +247,8 @@
       <div class="header-sub">Marcações</div>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
-      <button class="btn-pai" id="btn-pai" onclick="alternarPai()" title="Ligado: encomenda 1 broa nos dias sem outra encomenda de pão">🍞 Pai na Quinta: Não</button>
       <button class="btn-nav" onclick="exportarExcel()" style="font-size:12px;padding:7px 14px">⬇ Excel</button>
+      <button class="btn-nav" id="btn-modo" onclick="alternarModo()" style="font-size:12px;padding:7px 14px">🔒 Editar</button>
       <button class="btn-nova" onclick="abrirModal()">+ Nova marcação</button>
     </div>
   </header>
@@ -360,9 +358,6 @@
             <th class="rel-th rel-th-num">Noites CH</th>
             <th class="rel-th rel-th-num">Total hóspedes</th>
             <th class="rel-th rel-th-num">Total noites</th>
-            <th class="rel-th rel-th-num">Dormidas CP</th>
-            <th class="rel-th rel-th-num">Dormidas CH</th>
-            <th class="rel-th rel-th-num">Total dormidas</th>
           </tr>
         </thead>
         <tbody id="rel-paises-body"></tbody>
@@ -371,6 +366,17 @@
   </div>
 
 <!-- MODAL FORMULÁRIO -->
+<div class="modal-overlay hidden" id="modal-edicao">
+  <div class="modal" style="max-width:380px">
+    <button class="modal-fechar" onclick="fecharLoginEdicao()">✕</button>
+    <div class="modal-titulo">Entrar para editar</div>
+    <p style="font-size:13px;color:var(--texto-muted);margin:0 0 14px">Só para criar, alterar ou apagar marcações.</p>
+    <input type="password" id="edicao-pass" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter')entrarEdicao()" style="width:100%;padding:12px 14px;border:1px solid var(--borda);border-radius:var(--radius);font-size:15px;margin-bottom:12px;box-sizing:border-box">
+    <button class="btn-guardar" style="width:100%" onclick="entrarEdicao()">Entrar</button>
+    <div class="login-erro" id="edicao-erro"></div>
+  </div>
+</div>
+
 <div class="modal-overlay hidden" id="modal-overlay">
   <div class="modal">
     <div class="modal-titulo" id="modal-titulo">Nova Marcação</div>
@@ -547,8 +553,10 @@
 <script>
   const SUPABASE_URL = 'https://larfawiuvojqodbtgedy.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_Guqk02UALbP24zB0zlLeRw_0J04jwyn';
-  const SB_EMAIL = 'management@quintademarrocos.pt';
-  const SB_PASS = 'Marrocos1932';
+  // Só esta conta pode criar, alterar e apagar. A password NÃO está no código: é pedida ao entrar no modo de edição.
+  const EDIT_EMAIL = 'management@quintademarrocos.pt';
+  const SESSAO_KEY = 'qm_sessao_edicao';
+  // Código simples para os colaboradores verem as marcações (não dá acesso a alterações)
   const PASSWORD = 'quinta2026';
 
   let marcacoes = [];
@@ -561,28 +569,76 @@
   const MESES_PT = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   const MESES_SHORT = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 
-  async function sbAuth() {
-    const cached = sessionStorage.getItem('sb_token');
-    const exp = sessionStorage.getItem('sb_token_exp');
-    if (cached && exp && Date.now() < parseInt(exp)) { sbToken = cached; return; }
-    const res = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=password', {
+  function lerSessao() { try { return JSON.parse(localStorage.getItem(SESSAO_KEY) || 'null'); } catch(e) { return null; } }
+  function guardarSessao(d) {
+    const sess = { access_token: d.access_token, refresh_token: d.refresh_token, expira: Date.now() + ((d.expires_in || 3600) - 60) * 1000 };
+    try { localStorage.setItem(SESSAO_KEY, JSON.stringify(sess)); } catch(e) {}
+    sbToken = sess.access_token;
+    return sess;
+  }
+  function limparSessao() { try { localStorage.removeItem(SESSAO_KEY); } catch(e) {} sbToken = null; }
+  function modoEdicao() { return !!lerSessao(); }
+
+  async function pedirToken(grant, body) {
+    const res = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=' + grant, {
       method: 'POST',
-      headers: {
-        'apikey': SUPABASE_KEY,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ email: SB_EMAIL, password: SB_PASS })
+      headers: { 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error_description || data.message || 'Erro de autenticação');
-    sbToken = data.access_token;
-    // token expira em 1 hora, guardamos com margem de 55 min
-    sessionStorage.setItem('sb_token', sbToken);
-    sessionStorage.setItem('sb_token_exp', Date.now() + 55 * 60 * 1000);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error_description || data.msg || data.message || 'Erro de autenticação');
+    return guardarSessao(data);
+  }
+
+  // Garante um token de edição válido (renova sozinho). Sem sessão devolve false.
+  async function garantirEdicao() {
+    const sess = lerSessao();
+    if (!sess) return false;
+    if (Date.now() < sess.expira) { sbToken = sess.access_token; return true; }
+    try { await pedirToken('refresh_token', { refresh_token: sess.refresh_token }); return true; }
+    catch(e) { limparSessao(); atualizarModo(); return false; }
+  }
+
+  function atualizarModo() {
+    const ed = modoEdicao();
+    document.body.classList.toggle('modo-ver', !ed);
+    const b = document.getElementById('btn-modo');
+    if (b) b.textContent = ed ? 'Sair da edição' : '🔒 Editar';
+  }
+
+  let acaoPendente = null;
+  function pedirLoginEdicao(acao) {
+    acaoPendente = acao || null;
+    document.getElementById('edicao-erro').style.display = 'none';
+    document.getElementById('edicao-pass').value = '';
+    document.getElementById('modal-edicao').classList.remove('hidden');
+    setTimeout(() => document.getElementById('edicao-pass').focus(), 50);
+  }
+  function fecharLoginEdicao() { document.getElementById('modal-edicao').classList.add('hidden'); acaoPendente = null; }
+  async function entrarEdicao() {
+    const pass = document.getElementById('edicao-pass').value;
+    try {
+      await pedirToken('password', { email: EDIT_EMAIL, password: pass });
+      document.getElementById('modal-edicao').classList.add('hidden');
+      atualizarModo();
+      mostrarToast('Modo de edição ativo ✓');
+      const a = acaoPendente; acaoPendente = null;
+      if (a) a();
+    } catch(e) {
+      const el = document.getElementById('edicao-erro');
+      el.textContent = 'Password incorreta ou sem ligação.';
+      el.style.display = 'block';
+    }
+  }
+  function alternarModo() {
+    if (modoEdicao()) { limparSessao(); atualizarModo(); mostrarToast('Saiu do modo de edição'); }
+    else pedirLoginEdicao();
   }
 
   async function sbFetch(path, options = {}) {
-    const token = sbToken || SUPABASE_KEY;
+    const escrita = options.method && options.method !== 'GET';
+    if (escrita && !(await garantirEdicao())) { pedirLoginEdicao(); throw new Error('Precisa de entrar no modo de edição'); }
+    const token = escrita ? sbToken : SUPABASE_KEY;
     const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
       ...options,
       headers: {
@@ -597,65 +653,20 @@
     return res.status === 204 ? null : res.json();
   }
 
-  async function fazLogin() {
+  function fazLogin() {
     if (document.getElementById('login-pass').value === PASSWORD) {
-      try {
-        await sbAuth();
-        sessionStorage.setItem('marcacoes_auth', '1');
-        document.getElementById('login-screen').style.display = 'none';
-        document.getElementById('app').style.display = 'block';
-        carregarMarcacoes();
-      } catch(e) {
-        document.getElementById('login-erro').textContent = 'Erro de ligação ao servidor.';
-        document.getElementById('login-erro').style.display = 'block';
-      }
+      try { localStorage.setItem('marcacoes_auth', '1'); } catch(e) {}
+      document.getElementById('login-screen').style.display = 'none';
+      document.getElementById('app').style.display = 'block';
+      atualizarModo();
+      carregarMarcacoes();
     } else {
-      document.getElementById('login-erro').textContent = 'Password incorreta';
+      document.getElementById('login-erro').textContent = 'Código incorreto';
       document.getElementById('login-erro').style.display = 'block';
     }
   }
 
-  // ── Interruptor "Pai na Quinta" (tabela interruptor_pai, linha id=1) ──
-  let paiAtivo = false;
-  function desenharBotaoPai() {
-    const b = document.getElementById('btn-pai');
-    if (!b) return;
-    b.textContent = '🍞 Pai na Quinta: ' + (paiAtivo ? 'Sim' : 'Não');
-    b.classList.toggle('ligado', paiAtivo);
-  }
-  async function carregarPai() {
-    try {
-      const r = await sbFetch('interruptor_pai?id=eq.1&select=ativo');
-      paiAtivo = !!(r && r[0] && r[0].ativo);
-      desenharBotaoPai();
-    } catch(e) {
-      const b = document.getElementById('btn-pai');
-      if (b) b.textContent = '🍞 Pai na Quinta: ?';
-    }
-  }
-  async function alternarPai() {
-    const b = document.getElementById('btn-pai');
-    const novo = !paiAtivo;
-    b.disabled = true;
-    try {
-      const r = await sbFetch('interruptor_pai?id=eq.1', {
-        method: 'PATCH',
-        headers: { 'Prefer': 'return=representation' },
-        body: JSON.stringify({ ativo: novo })
-      });
-      if (!r || !r.length) throw new Error('sem permissão');
-      paiAtivo = !!r[0].ativo;
-      desenharBotaoPai();
-      mostrarToast(paiAtivo ? 'Pai na Quinta: ligado (1 broa nos dias sem encomenda)' : 'Pai na Quinta: desligado');
-    } catch(e) {
-      mostrarToast('Erro ao alterar o interruptor', true);
-    } finally {
-      b.disabled = false;
-    }
-  }
-
   async function carregarMarcacoes() {
-    carregarPai();
     mostrarLoading(true);
     try {
       marcacoes = await sbFetch('marcacoes?order=data.asc&select=*');
@@ -1070,6 +1081,7 @@
 
   /* ── MODAL FORM ── */
   function abrirModal(dados = null) {
+    if (!modoEdicao()) { pedirLoginEdicao(() => abrirModal(dados)); return; }
     editandoId = dados ? dados.id : null;
     document.getElementById('modal-titulo').textContent = dados ? 'Editar Marcação' : 'Nova Marcação';
     limparForm();
@@ -1159,6 +1171,7 @@
 
   async function apagarMarcacao(id, evt) {
     if (evt) evt.stopPropagation();
+    if (!modoEdicao()) { pedirLoginEdicao(() => apagarMarcacao(id)); return; }
     if (!confirm('Apagar esta marcação?')) return;
     try {
       await sbFetch('marcacoes?id=eq.' + id, { method: 'DELETE' });
@@ -1354,42 +1367,24 @@
       </div>`;
 
     // ── Países ──
-    // Considera todas as estadias com noites dentro do período (incluindo check-in
-    // anterior ao início) e conta apenas as noites que caem dentro do período.
-    // Dormidas = hóspedes × noites no período.
-    const dIni = new Date(ini + 'T12:00:00');
-    const dFimExcl = new Date(fi + 'T12:00:00'); dFimExcl.setDate(dFimExcl.getDate() + 1);
-    const noitesNoPeriodo = m => {
-      if (!m.data || !m.noites) return 0;
-      const ci = new Date(m.data + 'T12:00:00');
-      const co = new Date(ci); co.setDate(co.getDate() + m.noites);
-      const a = ci > dIni ? ci : dIni;
-      const b = co < dFimExcl ? co : dFimExcl;
-      return Math.max(0, Math.round((b - a) / 86400000));
-    };
-    const dormPaises = marcacoes.filter(m => m.tipo_evento === 'Dormida' && (
-      (m.data >= ini && m.data <= fi) || noitesNoPeriodo(m) > 0
-    ));
     const paises = {};
-    dormPaises.forEach(m => {
+    dormidas.forEach(m => {
       const pais = (m.pais || 'Desconhecido').trim().split(' ')[0]; // simplifica país
       const local = m.local || '';
-      if (!paises[pais]) paises[pais] = { cp_res:0, cp_hosp:0, cp_noites:0, cp_dorm:0, ch_res:0, ch_hosp:0, ch_noites:0, ch_dorm:0 };
+      if (!paises[pais]) paises[pais] = { cp_res:0, cp_hosp:0, cp_noites:0, ch_res:0, ch_hosp:0, ch_noites:0 };
       const p = paises[pais];
-      const n = noitesNoPeriodo(m);
-      const h = m.clientes || 0;
       if (local === 'Casa Principal') {
-        p.cp_res++; p.cp_hosp += h; p.cp_noites += n; p.cp_dorm += n * h;
+        p.cp_res++; p.cp_hosp += m.clientes||0; p.cp_noites += m.noites||0;
       } else if (local === 'Casa de Hóspedes') {
-        p.ch_res++; p.ch_hosp += h; p.ch_noites += n; p.ch_dorm += n * h;
+        p.ch_res++; p.ch_hosp += m.clientes||0; p.ch_noites += m.noites||0;
       }
     });
 
     const paisesOrdenados = Object.entries(paises)
       .sort((a,b) => (b[1].cp_hosp + b[1].ch_hosp) - (a[1].cp_hosp + a[1].ch_hosp));
 
-    const totP = { cp_res:0, cp_hosp:0, cp_noites:0, cp_dorm:0, ch_res:0, ch_hosp:0, ch_noites:0, ch_dorm:0 };
-    paisesOrdenados.forEach(([,p]) => Object.keys(totP).forEach(k => totP[k] += p[k]));
+    const totP = { cp_res:0, cp_hosp:0, cp_noites:0, ch_res:0, ch_hosp:0, ch_noites:0 };
+    paisesOrdenados.forEach(([,p]) => { totP.cp_res+=p.cp_res; totP.cp_hosp+=p.cp_hosp; totP.cp_noites+=p.cp_noites; totP.ch_res+=p.ch_res; totP.ch_hosp+=p.ch_hosp; totP.ch_noites+=p.ch_noites; });
 
     const celP = v => `<td class="rel-td rel-td-num${v ? ' val' : ''}">${v || '—'}</td>`;
 
@@ -1399,7 +1394,6 @@
         ${celP(p.cp_res)}${celP(p.cp_hosp)}${celP(p.cp_noites)}
         ${celP(p.ch_res)}${celP(p.ch_hosp)}${celP(p.ch_noites)}
         ${celP(p.cp_hosp + p.ch_hosp)}${celP(p.cp_noites + p.ch_noites)}
-        ${celP(p.cp_dorm)}${celP(p.ch_dorm)}${celP(p.cp_dorm + p.ch_dorm)}
       </tr>`).join('') +
       `<tr class="rel-tr-total">
         <td class="rel-td">Total</td>
@@ -1411,9 +1405,6 @@
         <td class="rel-td rel-td-num val">${totP.ch_noites||'—'}</td>
         <td class="rel-td rel-td-num val">${(totP.cp_hosp+totP.ch_hosp)||'—'}</td>
         <td class="rel-td rel-td-num val">${(totP.cp_noites+totP.ch_noites)||'—'}</td>
-        <td class="rel-td rel-td-num val">${totP.cp_dorm||'—'}</td>
-        <td class="rel-td rel-td-num val">${totP.ch_dorm||'—'}</td>
-        <td class="rel-td rel-td-num val">${(totP.cp_dorm+totP.ch_dorm)||'—'}</td>
       </tr>`;
   }
 
@@ -1451,8 +1442,10 @@
   // Inicializar mês atual no selector de relatórios
   document.getElementById('rel-mes').value = new Date().getMonth();
 
-  if (sessionStorage.getItem('marcacoes_auth') === '1') {
-    sbToken = sessionStorage.getItem('sb_token');
+  atualizarModo();
+  let jaEntrou = false;
+  try { jaEntrou = localStorage.getItem('marcacoes_auth') === '1' || sessionStorage.getItem('marcacoes_auth') === '1'; } catch(e) {}
+  if (jaEntrou) {
     document.getElementById('login-screen').style.display = 'none';
     document.getElementById('app').style.display = 'block';
     carregarMarcacoes();
